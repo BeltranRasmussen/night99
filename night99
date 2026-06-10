@@ -1,0 +1,235 @@
+-- Night 99: The Forest - Auto Script
+-- Chạy qua Executor (Script Executor)
+
+local Players = game:GetService("Players")
+local PathfindingService = game:GetService("PathfindingService")
+local CollectionService = game:GetService("CollectionService")
+local RunService = game:GetService("RunService")
+
+local player = Players.LocalPlayer
+local character = player.Character or player.CharacterAdded:Wait()
+local humanoid = character:WaitForChild("Humanoid")
+local hrp = character:WaitForChild("HumanoidRootPart")
+
+-- ============================================
+-- CONFIG
+-- ============================================
+local CONFIG = {
+    FIRE_FUEL_MIN = 0.25,       -- Nạp lửa khi < 25%
+    HUNGER_MIN = 0.30,          -- Ăn khi đói < 30%
+    SAFE_RADIUS = 20,           -- Bán kính an toàn quanh lửa trại
+    PRIORITY_ITEMS = {"Gem", "Cultist_Gem", "Blueprint", "Rare_Material"},
+    GAME_HOUR_RETURN = 17,      -- Giờ game bắt đầu về lửa trại
+}
+
+-- ============================================
+-- UTILS
+-- ============================================
+local function getDistance(a, b)
+    return (a - b).Magnitude
+end
+
+local function moveTo(target)
+    local path = PathfindingService:CreatePath({
+        AgentRadius = 2,
+        AgentHeight = 5,
+        AgentCanJump = true,
+    })
+    local success, err = pcall(function()
+        path:ComputeAsync(hrp.Position, target)
+    end)
+    if success and path.Status == Enum.PathStatus.Success then
+        for _, waypoint in ipairs(path:GetWaypoints()) do
+            if waypoint.Action == Enum.PathWaypointAction.Jump then
+                humanoid.Jump = true
+            end
+            humanoid:MoveTo(waypoint.Position)
+            humanoid.MoveToFinished:Wait(3)
+        end
+    end
+end
+
+local function findNearest(tag)
+    local items = CollectionService:GetTagged(tag)
+    local nearest, minDist = nil, math.huge
+    for _, item in ipairs(items) do
+        if item:IsA("BasePart") or item:FindFirstChild("HumanoidRootPart") then
+            local pos = item:IsA("BasePart") and item.Position or item.HumanoidRootPart.Position
+            local dist = getDistance(hrp.Position, pos)
+            if dist < minDist then
+                nearest, minDist = item, dist
+            end
+        end
+    end
+    return nearest, minDist
+end
+
+-- ============================================
+-- I. RESOURCE MANAGER
+-- ============================================
+local function checkFire()
+    local campfire = workspace:FindFirstChild("Campfire", true)
+    if not campfire then return end
+    local fuel = campfire:FindFirstChild("FuelAmount")
+    if fuel and fuel.Value < CONFIG.FIRE_FUEL_MIN then
+        print("[Fire] Lửa yếu, đi tìm gỗ...")
+        local wood = findNearest("Wood_Node")
+        if wood then
+            moveTo(wood[1] and wood[1].Position or wood.Position)
+            task.wait(2) -- Giả lập chặt gỗ
+            moveTo(campfire.Position)
+            -- Interact nạp lửa (tùy game có remote event)
+        end
+    end
+end
+
+local function checkHunger()
+    local hunger = humanoid:FindFirstChild("Hunger")
+    if not hunger then return end
+    if hunger.Value < CONFIG.HUNGER_MIN then
+        print("[Hunger] Đói, tìm đồ ăn...")
+        local backpack = player.Backpack
+        for _, item in ipairs(backpack:GetChildren()) do
+            if item.Name == "Cooked_Meat" then
+                -- Equip và dùng
+                humanoid:EquipTool(item)
+                task.wait(0.5)
+                return
+            end
+        end
+        -- Không có đồ ăn -> săn Rabbit
+        local rabbit = findNearest("Rabbit")
+        if rabbit then
+            moveTo(rabbit.Position)
+        end
+    end
+end
+
+local function checkInventory()
+    local backpack = player.Backpack
+    local prioritySet = {}
+    for _, v in ipairs(CONFIG.PRIORITY_ITEMS) do prioritySet[v] = true end
+
+    for _, item in ipairs(backpack:GetChildren()) do
+        if not prioritySet[item.Name] then
+            -- Xóa rác nếu túi đầy (cần check capacity)
+            -- item:Destroy() -- Uncomment nếu cần
+        end
+    end
+end
+
+-- ============================================
+-- II. DAILY ROUTINE
+-- ============================================
+local function getGameHour()
+    -- Tìm GameClock trong workspace hoặc PlayerGui
+    local clock = workspace:FindFirstChild("GameTime", true)
+    if clock then return clock.Value end
+    return 12 -- Mặc định giữa ngày
+end
+
+local function morningTask()
+    print("[Morning] Dọn dẹp & nâng cấp workshop...")
+    local workshop = workspace:FindFirstChild("Workshop", true)
+    if workshop then
+        moveTo(workshop.Position)
+        task.wait(1)
+        -- Logic nâng cấp tùy game
+    end
+end
+
+local function noonTask()
+    print("[Noon] Farm Gems tại Cultist Camp...")
+    local camp = findNearest("CultistCamp")
+    if camp then
+        moveTo(camp.Position)
+        -- Tiêu diệt NPC
+        local cultist = findNearest("Cultist")
+        if cultist then
+            moveTo(cultist.Position)
+            task.wait(2)
+        end
+        -- Nhặt gems
+        for _, item in ipairs(workspace:GetDescendants()) do
+            if item:IsA("BasePart") and item:HasTag("Gem") then
+                moveTo(item.Position)
+                task.wait(0.3)
+            end
+        end
+    end
+end
+
+local function eveningTask()
+    print("[Evening] Về lửa trại chuẩn bị đêm...")
+    local campfire = workspace:FindFirstChild("Campfire", true)
+    if campfire then
+        moveTo(campfire.Position)
+        checkFire()
+    end
+end
+
+local function nightTask()
+    print("[Night] Tìm và cứu trẻ em...")
+    local child = findNearest("Child")
+    if child then
+        moveTo(child.Position)
+        task.wait(1)
+        -- Carry child về lửa trại
+        local campfire = workspace:FindFirstChild("Campfire", true)
+        if campfire then moveTo(campfire.Position) end
+    end
+    -- Sleep nếu đủ điều kiện
+    local bed = workspace:FindFirstChild("Bed", true)
+    if bed then
+        moveTo(bed.Position)
+        task.wait(0.5)
+    end
+end
+
+-- ============================================
+-- III. QUEST HANDLER
+-- ============================================
+local function handleQuests()
+    local questBoard = player.PlayerGui:FindFirstChild("QuestBoard", true)
+    if not questBoard then return end
+    -- Đọc danh sách quest và ưu tiên quest Gems
+    print("[Quest] Checking quests...")
+end
+
+-- ============================================
+-- MAIN LOOP
+-- ============================================
+local function mainLoop()
+    while task.wait(1) do
+        -- Refresh character
+        character = player.Character
+        if not character then continue end
+        humanoid = character:FindFirstChild("Humanoid")
+        hrp = character:FindFirstChild("HumanoidRootPart")
+        if not humanoid or not hrp then continue end
+
+        local hour = getGameHour()
+
+        -- Resource checks (luôn ưu tiên)
+        checkFire()
+        checkHunger()
+        checkInventory()
+        handleQuests()
+
+        -- Daily routine theo giờ
+        if hour >= 6 and hour < 10 then
+            morningTask()
+        elseif hour >= 10 and hour < 16 then
+            noonTask()
+        elseif hour >= 16 and hour < 18 then
+            eveningTask()
+        else
+            nightTask()
+        end
+
+        task.wait(3)
+    end
+end
+
+print("[Script] Bắt đầu chạy Night 99 Auto Script...")
+mainLoop()
